@@ -1,4 +1,3 @@
-#if NET11_0_OR_GREATER
 using Graphs;
 using Microsoft.Diagnostics.DataContractReader;
 using Microsoft.Diagnostics.DataContractReader.Contracts;
@@ -450,4 +449,3 @@ public static class WindowsDumpCdacConverter
         public NodeTypeIndex TypeIndex { get; set; }
     }
 }
-#endif

@@ -41,12 +41,8 @@ public partial class MainWindow : Window
                     break;
 
                 case ".dmp":
-#if NET11_0_OR_GREATER
                     heapSnapshot = WindowsDumpCdacConverter.Convert(fileName);
                     break;
-#else
-                    throw new NotSupportedException("Windows dump import requires the net11.0 desktop build.");
-#endif
 
                 default:
                 case ".gcdump":
