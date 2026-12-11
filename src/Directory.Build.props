@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- The cDAC packages ship a source generator for cDAC's own data types; this repo does not use it. -->
+    <DisableMicrosoftDiagnosticsDataContractReaderAbstractionsSourceGenerator>true</DisableMicrosoftDiagnosticsDataContractReaderAbstractionsSourceGenerator>
+  </PropertyGroup>
+</Project>
