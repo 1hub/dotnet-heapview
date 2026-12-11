@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dotnet-heapview</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>dotnet-heapview</h1>
+    <label class="button">Open dump…<input id="file" type="file" accept=".gcdump,.hprof,.mono-heap" hidden></label>
+    <output id="status">Loading…</output>
+  </header>
+
+  <nav id="tabs" role="tablist" hidden>
+    <button role="tab" aria-selected="true" data-panel="heap-panel">Managed Heap</button>
+    <button role="tab" aria-selected="false" data-panel="counters-panel">Counters</button>
+  </nav>
+
+  <section id="heap-panel" class="panel" role="tabpanel">
+    <div class="search">
+      <label for="search">Search:</label>
+      <input id="search" type="search" placeholder="Type name or address" autocomplete="off" disabled>
+    </div>
+    <div id="heap-grid"></div>
+    <div id="splitter" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag to resize"></div>
+    <div class="pane-title">Retainers:</div>
+    <div id="retainers-grid"></div>
+  </section>
+
+  <section id="counters-panel" class="panel" role="tabpanel" hidden>
+    <div id="counters-grid"></div>
+  </section>
+
+  <div id="drop-overlay" hidden>Drop a .gcdump, .hprof or .mono-heap file</div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
