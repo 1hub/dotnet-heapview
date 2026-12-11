@@ -31,15 +31,21 @@ public static class WindowsDumpCdacConverter
         if (dataTarget.DataReader is not IMemoryReader memoryReader)
             throw new InvalidOperationException("The dump reader does not expose a memory reader.");
 
-        if (!ContractDescriptorTarget.TryCreate(
+        ContractDescriptorTarget target;
+        try
+        {
+            target = ContractDescriptorTarget.Create(
                 descriptorAddress,
                 ReadFromTarget,
                 WriteToTarget,
                 GetThreadContext,
-                [CoreCLRContracts.Register],
-                out ContractDescriptorTarget? target))
+                SetThreadContext,
+                AllocVirtual,
+                [CoreCLRContracts.Register]);
+        }
+        catch (System.Exception ex)
         {
-            throw new InvalidOperationException($"Could not create a cDAC target from contract descriptor 0x{descriptorAddress:x}.");
+            throw new InvalidOperationException($"Could not create a cDAC target from contract descriptor 0x{descriptorAddress:x}.", ex);
         }
 
         MemoryGraph graph = BuildGraph(target);
@@ -56,6 +62,13 @@ public static class WindowsDumpCdacConverter
         int GetThreadContext(uint threadId, uint contextFlags, Span<byte> context)
             => dataTarget.DataReader.GetThreadContext(threadId, contextFlags, context) ? 0 : -1;
 
+        int SetThreadContext(uint threadId, ReadOnlySpan<byte> context) => -1;
+
+        int AllocVirtual(ulong size, out ulong allocatedAddress)
+        {
+            allocatedAddress = 0;
+            return -1;
+        }
     }
 
     private static ModuleInfo FindRuntimeModule(DataTarget dataTarget)
@@ -115,7 +128,7 @@ public static class WindowsDumpCdacConverter
                 {
                     string typeName = heapObject.IsFree
                         ? "[free]"
-                        : typeNameResolver.GetTypeName(heapObject.TypeHandle, (ulong)heapObject.MethodTable);
+                        : typeNameResolver.GetTypeName(heapObject.TypeHandle!, (ulong)heapObject.MethodTable);
                     typeIndex = graph.CreateType(typeName, string.Empty, heapObject.PointerSize);
                     typeIndexByMethodTable.Add(heapObject.MethodTable, typeIndex);
                 }
@@ -221,7 +234,7 @@ public static class WindowsDumpCdacConverter
         if ((ulong)methodTable == 0)
             return false;
 
-        TypeHandle typeHandle = typeSystem.GetTypeHandle(methodTable);
+        ITypeHandle typeHandle = typeSystem.GetTypeHandle(methodTable);
         uint baseSize = typeSystem.GetBaseSize(typeHandle);
         uint componentSize = typeSystem.GetComponentSize(typeHandle);
         ulong objectSize = baseSize;
@@ -229,7 +242,7 @@ public static class WindowsDumpCdacConverter
 
         if (isArray)
         {
-            objects.GetArrayData(address, out uint componentCount, out _, out _);
+            objects.GetArrayData(address, out uint componentCount, out _, out _, out _, out _);
             objectSize += (ulong)componentSize * componentCount;
         }
         else if (typeSystem.IsString(typeHandle))
@@ -286,9 +299,9 @@ public static class WindowsDumpCdacConverter
         IEcmaMetadata ecmaMetadata,
         IRuntimeTypeSystem typeSystem)
     {
-        private readonly Dictionary<TypeHandle, string> namesByTypeHandle = new();
+        private readonly Dictionary<ulong, string> namesByTypeHandle = new();
 
-        public string GetTypeName(TypeHandle typeHandle, ulong methodTable)
+        public string GetTypeName(ITypeHandle typeHandle, ulong methodTable)
         {
             try
             {
@@ -300,24 +313,24 @@ public static class WindowsDumpCdacConverter
             }
         }
 
-        private string GetTypeName(TypeHandle typeHandle)
+        private string GetTypeName(ITypeHandle typeHandle)
         {
-            if (namesByTypeHandle.TryGetValue(typeHandle, out string? cachedName))
+            if (namesByTypeHandle.TryGetValue(typeHandle.Address, out string? cachedName))
                 return cachedName;
 
             string name = ResolveTypeName(typeHandle);
-            namesByTypeHandle.Add(typeHandle, name);
+            namesByTypeHandle.Add(typeHandle.Address, name);
             return name;
         }
 
-        private string ResolveTypeName(TypeHandle typeHandle)
+        private string ResolveTypeName(ITypeHandle typeHandle)
         {
             if (typeSystem.IsString(typeHandle))
                 return "System.String";
 
             if (typeSystem.IsArray(typeHandle, out uint rank))
             {
-                TypeHandle elementType = typeSystem.GetTypeParam(typeHandle);
+                ITypeHandle elementType = typeSystem.GetTypeParam(typeHandle);
                 string suffix = rank <= 1 ? "[]" : $"[{new string(',', checked((int)rank - 1))}]";
                 return GetTypeName(elementType) + suffix;
             }
@@ -331,7 +344,7 @@ public static class WindowsDumpCdacConverter
                 ? $"MethodTable 0x{(ulong)typeSystem.GetCanonicalMethodTable(typeHandle):x}"
                 : GetMetadataTypeName(typeHandle, typeDefToken);
 
-            ReadOnlySpan<TypeHandle> instantiation = typeSystem.GetInstantiation(typeHandle);
+            ReadOnlySpan<ITypeHandle> instantiation = typeSystem.GetInstantiation(typeHandle);
             if (!instantiation.IsEmpty)
             {
                 int tickIndex = metadataName.IndexOf('`', StringComparison.Ordinal);
@@ -345,7 +358,7 @@ public static class WindowsDumpCdacConverter
             return metadataName;
         }
 
-        private string GetMetadataTypeName(TypeHandle typeHandle, uint typeDefToken)
+        private string GetMetadataTypeName(ITypeHandle typeHandle, uint typeDefToken)
         {
             TargetPointer modulePointer = typeSystem.GetModule(typeHandle);
             CdacModuleHandle moduleHandle = loader.GetModuleHandleFromModulePtr(modulePointer);
@@ -404,7 +417,7 @@ public static class WindowsDumpCdacConverter
         public int PointerSize { get; init; }
         public ulong Size { get; set; }
         public TargetPointer MethodTable { get; set; }
-        public TypeHandle TypeHandle { get; set; }
+        public ITypeHandle? TypeHandle { get; set; }
         public bool ContainsReferences { get; set; }
         public bool IsFree { get; set; }
         public NodeIndex NodeIndex { get; set; }
