@@ -2,10 +2,12 @@
 // Only the rows in view are in the DOM, so a node can have hundreds of thousands of children.
 //
 //   const grid = new TreeGrid(element, {
-//     columns: [{ key, title, numeric?, format?, width? }],  // the first column holds the tree
+//     columns: [{ key, title, numeric?, format?, render?, width? }],  // the first column holds the tree
 //     loadChildren: async (data) => [{ data, hasChildren }],  // omit for a flat list
 //     sort: { key, descending },
 //     onSelect: (data) => {},
+//     rowClass: (data) => "class-name",
+//     emptyText: "Shown when there are no rows",
 //   });
 //   grid.setRoots([{ data, hasChildren }]);
 
@@ -13,6 +15,8 @@ export class TreeGrid {
   #columns;
   #loadChildren;
   #onSelect;
+  #rowClass;
+  #emptyText;
   #sort;
   #roots = [];
   #visible = [];
@@ -25,8 +29,10 @@ export class TreeGrid {
   #spacer;
   #body;
 
-  constructor(element, { columns, loadChildren = null, sort = null, onSelect = null }) {
+  constructor(element, { columns, loadChildren = null, sort = null, onSelect = null, rowClass = null, emptyText = "" }) {
     this.#columns = columns;
+    this.#rowClass = rowClass;
+    this.#emptyText = emptyText;
     this.#loadChildren = loadChildren;
     this.#onSelect = onSelect;
     this.#sort = sort;
@@ -186,11 +192,13 @@ export class TreeGrid {
 
     const rows = [];
     for (let i = first; i < last; i++) rows.push(this.#renderRow(this.#visible[i], i));
+    if (!rows.length && this.#emptyText) rows.push(Object.assign(div("treegrid-empty"), { textContent: this.#emptyText }));
     this.#body.replaceChildren(...rows);
   }
 
   #renderRow(node, index) {
-    const row = div("treegrid-row" + (node === this.#selected ? " selected" : ""));
+    const extraClass = this.#rowClass?.(node.data);
+    const row = div("treegrid-row" + (node === this.#selected ? " selected" : "") + (extraClass ? ` ${extraClass}` : ""));
     row.setAttribute("role", "row");
     row.dataset.index = index;
     if (node.hasChildren) row.setAttribute("aria-expanded", node.expanded);
@@ -198,20 +206,22 @@ export class TreeGrid {
     this.#columns.forEach((column, i) => {
       const value = node.data[column.key];
       const text = column.format ? column.format(value) : String(value);
+      // A column's render() returns the cell's content; text is the fallback and the tooltip.
+      const content = column.render ? column.render(value, node.data, text) : text;
       const cell = div("treegrid-cell" + (column.numeric ? " numeric" : ""));
       cell.setAttribute("role", "gridcell");
       if (i === 0) {
-        cell.style.paddingLeft = `calc(${node.depth} * var(--indent))`;
+        cell.style.paddingLeft = `calc(.35rem + ${node.depth} * var(--indent))`;
         const toggle = document.createElement("span");
         toggle.className = "treegrid-toggle";
-        toggle.textContent = node.loading ? "…" : node.hasChildren ? (node.expanded ? "▾" : "▸") : "";
+        toggle.textContent = node.loading ? "…" : node.hasChildren ? "›" : "";
         const label = document.createElement("span");
         label.className = "treegrid-label";
-        label.textContent = text;
+        label.append(content);
         cell.append(toggle, label);
         cell.title = text;
       } else {
-        cell.textContent = text;
+        cell.append(content);
       }
       row.append(cell);
     });

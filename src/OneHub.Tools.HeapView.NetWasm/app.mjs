@@ -2,13 +2,58 @@ import { createWorker } from "./browser/OneHub.Tools.HeapView.NetWasm.worker-cli
 import { TreeGrid } from "./treegrid.mjs";
 
 const $ = (selector) => document.querySelector(selector);
-const status = $("#status");
 const searchBox = $("#search");
 const numberFormat = new Intl.NumberFormat();
 const formatNumber = (value) => numberFormat.format(value);
+const percentFormat = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+
+function setStatus(text, state = "") {
+  $("#status-text").textContent = text;
+  $("#status").className = state;
+}
+
+// Total heap size, for the retained-size bars.
+let heapTotal = 0;
 
 // The heap model runs in a Web Worker; every call returns a Promise.
 const heap = await createWorker();
+
+function element(tag, className, ...children) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  e.append(...children);
+  return e;
+}
+
+// "System.Collections.Generic.List<System.String> @ 1a2b3c" → dimmed namespace, type, address.
+function renderName(name) {
+  const fragment = document.createDocumentFragment();
+  if (name.startsWith("[")) {
+    fragment.append(element("span", "pseudo", name));
+    return fragment;
+  }
+  let address = "";
+  const at = name.lastIndexOf(" @ ");
+  if (at >= 0) {
+    address = name.slice(at + 3);
+    name = name.slice(0, at);
+  }
+  const generic = name.indexOf("<");
+  const dot = name.lastIndexOf(".", generic >= 0 ? generic : name.length);
+  if (dot > 0) fragment.append(element("span", "ns", name.slice(0, dot + 1)));
+  fragment.append(element("span", "type", name.slice(dot + 1)));
+  if (address) fragment.append(element("span", "address", address));
+  return fragment;
+}
+
+function renderRetained(value, data, text) {
+  const share = heapTotal ? Math.min(1, value / heapTotal) : 0;
+  const bar = element("span", "retained-bar", element("span"));
+  bar.firstChild.style.width = `${share * 100}%`;
+  return element("span", "retained", bar, element("span", "percent", share > 0 && share < 0.001 ? "<0.1%" : percentFormat.format(share)), element("span", "", text));
+}
+
+const renderCount = (value, data, text) => data.kind === "group" ? element("span", "count-pill", text) : text;
 
 // Rows arrive as text, one per line, fields separated by tabs.
 function parseRows(text, map) {
@@ -26,11 +71,12 @@ const objectRow = ([index, name, size, retained, count]) => ({
 
 const heapGrid = new TreeGrid($("#heap-grid"), {
   columns: [
-    { key: "name", title: "Name" },
-    { key: "size", title: "Size", numeric: true, format: formatNumber },
-    { key: "retained", title: "Retained Size", numeric: true, format: formatNumber, width: "10rem" },
-    { key: "count", title: "Count", numeric: true, format: formatNumber, width: "7rem" },
+    { key: "name", title: "Name", render: renderName },
+    { key: "size", title: "Size", numeric: true, format: formatNumber, width: "7.5rem" },
+    { key: "retained", title: "Retained Size", numeric: true, format: formatNumber, render: renderRetained, width: "15rem" },
+    { key: "count", title: "Count", numeric: true, format: formatNumber, render: renderCount, width: "6.5rem" },
   ],
+  rowClass: (data) => data.kind === "group" ? "group-row" : "",
   sort: { key: "retained", descending: true },
   loadChildren: async (data) => parseRows(
     data.kind === "group" ? await heap.groupChildren(data.id) : await heap.objectChildren(data.id),
@@ -45,10 +91,11 @@ const retainerRow = ([index, name, depth, count]) => ({
 
 const retainersGrid = new TreeGrid($("#retainers-grid"), {
   columns: [
-    { key: "name", title: "Name" },
-    { key: "depth", title: "Distance to root", numeric: true, format: formatNumber, width: "10rem" },
+    { key: "name", title: "Name", render: renderName },
+    { key: "depth", title: "Distance to root", numeric: true, format: formatNumber, width: "12rem" },
   ],
   sort: { key: "depth", descending: false },
+  emptyText: "Select an object above to see what keeps it alive.",
   loadChildren: async (data) => parseRows(await heap.retainers(data.id, false), retainerRow),
 });
 
@@ -82,6 +129,7 @@ async function showTypeGroups(search) {
     hasChildren: true,
   }));
   if (request !== groupsRequest) return;
+  if (!search) heapTotal = rows.reduce((total, row) => total + row.data.size, 0);
   heapGrid.setRoots(rows);
   retainersGrid.setRoots([]);
 }
@@ -93,25 +141,26 @@ searchBox.addEventListener("input", () => {
 });
 
 async function load(bytes, name) {
-  status.textContent = `Parsing ${name}…`;
+  setStatus(`Parsing ${name}…`, "busy");
   searchBox.disabled = true;
   const started = performance.now();
   try {
     const summary = await heap.loadDump(bytes, name);
     const seconds = ((performance.now() - started) / 1000).toFixed(2);
-    status.textContent = `${name}: ${summary}. Parsed in ${seconds} s.`;
+    setStatus(`${name} · ${summary} · parsed in ${seconds} s`);
     document.title = `${name} - dotnet-heapview`;
 
     searchBox.value = "";
     searchBox.disabled = false;
     await showTypeGroups("");
+    $("#welcome").hidden = true;
 
     const counters = parseRows(await heap.counters(), ([name, value]) => ({ data: { name, value: Number(value) } }));
     countersGrid.setRoots(counters);
     $("#tabs").hidden = counters.length === 0;
     selectTab("heap-panel");
   } catch (e) {
-    status.textContent = `Failed to load ${name}: ${e.message ?? e}`;
+    setStatus(`Failed to load ${name}: ${e.message ?? e}`, "error");
     console.error(e);
   }
 }
@@ -163,10 +212,12 @@ splitter.addEventListener("keydown", (e) => {
 
 // Opening files: picker, drag and drop, or ?dump=<url>
 
-$("#file").addEventListener("change", (e) => {
-  if (e.target.files[0]) loadFile(e.target.files[0]);
-  e.target.value = "";
-});
+for (const input of document.querySelectorAll("input[type=file]")) {
+  input.addEventListener("change", (e) => {
+    if (e.target.files[0]) loadFile(e.target.files[0]);
+    e.target.value = "";
+  });
+}
 
 const overlay = $("#drop-overlay");
 let dragDepth = 0;
@@ -187,12 +238,12 @@ document.addEventListener("drop", (e) => {
   if (file) loadFile(file);
 });
 
-status.textContent = "Open or drop a .gcdump, .hprof or .mono-heap file.";
+setStatus("Ready");
 
 const dumpUrl = new URLSearchParams(location.search).get("dump");
 if (dumpUrl) {
-  status.textContent = `Downloading ${dumpUrl}…`;
+  setStatus(`Downloading ${dumpUrl}…`, "busy");
   const response = await fetch(dumpUrl);
   if (response.ok) load(new Uint8Array(await response.arrayBuffer()), new URL(dumpUrl, location.href).pathname.split("/").pop());
-  else status.textContent = `Failed to download ${dumpUrl}: ${response.status} ${response.statusText}`;
+  else setStatus(`Failed to download ${dumpUrl}: ${response.status} ${response.statusText}`, "error");
 }
