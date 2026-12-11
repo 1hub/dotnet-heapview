@@ -23,4 +23,11 @@
   <ItemGroup>
     <Content Include="index.html;app.mjs;app.css;treegrid.mjs" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- TraceEvent copies Windows-only native and COM interop files; the web site needs none of them. -->
+  <Target Name="RemoveTraceEventWindowsFiles" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <None Remove="@(None)" Condition="'%(Filename)' == 'KernelTraceControl' Or '%(Filename)' == 'msdia140' Or '%(Filename)' == 'Dia2Lib' Or '%(Filename)' == 'TraceReloggerLib'" />
+    </ItemGroup>
+  </Target>
 </Project>
