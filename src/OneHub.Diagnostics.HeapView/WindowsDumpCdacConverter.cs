@@ -340,25 +340,18 @@ public static class WindowsDumpCdacConverter
                 return primitiveName;
 
             uint typeDefToken = typeSystem.GetTypeDefToken(typeHandle);
-            string metadataName = typeDefToken == 0
-                ? $"MethodTable 0x{(ulong)typeSystem.GetCanonicalMethodTable(typeHandle):x}"
-                : GetMetadataTypeName(typeHandle, typeDefToken);
+            string[] genericArguments = typeSystem.GetInstantiation(typeHandle).ToArray().Select(GetTypeName).ToArray();
 
-            ReadOnlySpan<ITypeHandle> instantiation = typeSystem.GetInstantiation(typeHandle);
-            if (!instantiation.IsEmpty)
+            if (typeDefToken == 0)
             {
-                int tickIndex = metadataName.IndexOf('`', StringComparison.Ordinal);
-                if (tickIndex >= 0)
-                    metadataName = metadataName[..tickIndex];
-
-                string[] genericArguments = instantiation.ToArray().Select(GetTypeName).ToArray();
-                metadataName += $"<{string.Join(", ", genericArguments)}>";
+                string name = $"MethodTable 0x{(ulong)typeSystem.GetCanonicalMethodTable(typeHandle):x}";
+                return genericArguments.Length == 0 ? name : $"{name}<{string.Join(", ", genericArguments)}>";
             }
 
-            return metadataName;
+            return GetMetadataTypeName(typeHandle, typeDefToken, genericArguments);
         }
 
-        private string GetMetadataTypeName(ITypeHandle typeHandle, uint typeDefToken)
+        private string GetMetadataTypeName(ITypeHandle typeHandle, uint typeDefToken, string[] genericArguments)
         {
             TargetPointer modulePointer = typeSystem.GetModule(typeHandle);
             CdacModuleHandle moduleHandle = loader.GetModuleHandleFromModulePtr(modulePointer);
@@ -369,20 +362,53 @@ public static class WindowsDumpCdacConverter
             if (entityHandle.Kind != HandleKind.TypeDefinition)
                 return $"Token 0x{typeDefToken:x8}";
 
-            return GetMetadataTypeName(reader, (TypeDefinitionHandle)entityHandle);
+            // Outermost type first. Nested types carry the generic parameters of their
+            // declaring types, so the instantiation is split across the nesting levels
+            // according to the arity encoded in each level's name (e.g. Dictionary`2.Entry).
+            var segments = new List<(string Name, int Arity)>();
+            for (TypeDefinitionHandle handle = (TypeDefinitionHandle)entityHandle; !handle.IsNil;)
+            {
+                TypeDefinition definition = reader.GetTypeDefinition(handle);
+                string name = reader.GetString(definition.Name);
+                TypeDefinitionHandle declaringType = definition.GetDeclaringType();
+                if (declaringType.IsNil)
+                {
+                    string ns = reader.GetString(definition.Namespace);
+                    if (!string.IsNullOrEmpty(ns))
+                        name = $"{ns}.{name}";
+                }
+
+                segments.Insert(0, SplitArity(name));
+                handle = declaringType;
+            }
+
+            bool distribute = segments.Sum(s => s.Arity) == genericArguments.Length;
+            var result = new System.Text.StringBuilder();
+            int argumentIndex = 0;
+            foreach ((string name, int arity) in segments)
+            {
+                if (result.Length > 0)
+                    result.Append('.');
+                result.Append(name);
+                if (distribute && arity > 0)
+                {
+                    result.Append('<').Append(string.Join(", ", genericArguments, argumentIndex, arity)).Append('>');
+                    argumentIndex += arity;
+                }
+            }
+
+            if (!distribute && genericArguments.Length > 0)
+                result.Append('<').AppendJoin(", ", genericArguments).Append('>');
+
+            return result.ToString();
         }
 
-        private static string GetMetadataTypeName(MetadataReader reader, TypeDefinitionHandle handle)
+        private static (string Name, int Arity) SplitArity(string name)
         {
-            TypeDefinition definition = reader.GetTypeDefinition(handle);
-            string name = reader.GetString(definition.Name);
-            string ns = reader.GetString(definition.Namespace);
-            TypeDefinitionHandle declaringType = definition.GetDeclaringType();
-
-            if (!declaringType.IsNil)
-                return $"{GetMetadataTypeName(reader, declaringType)}.{name}";
-
-            return string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}";
+            int tickIndex = name.LastIndexOf('`');
+            if (tickIndex >= 0 && int.TryParse(name.AsSpan(tickIndex + 1), out int arity))
+                return (name[..tickIndex], arity);
+            return (name, 0);
         }
 
         private static bool TryGetPrimitiveName(CorElementType type, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? name)
