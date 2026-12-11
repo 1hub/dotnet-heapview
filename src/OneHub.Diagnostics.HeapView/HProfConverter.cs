@@ -8,7 +8,6 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Diagnostics;
-using Avalonia.Controls;
 
 namespace OneHub.Diagnostics.HeapView
 {

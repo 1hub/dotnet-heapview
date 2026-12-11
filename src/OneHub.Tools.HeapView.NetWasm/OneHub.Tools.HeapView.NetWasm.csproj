@@ -1,0 +1,33 @@
+<Project Sdk="NetWasm.Sdk/0.16.1">
+  <!-- Web heap viewer: the heap parsers compiled with NetWasm (https://github.com/zion-sati/NetWasm), with a plain HTML/JS page. -->
+  <PropertyGroup>
+    <OutputType>JsModule</OutputType>
+    <!-- Parsing runs in a Web Worker so the page stays responsive. -->
+    <NetWasmJavaScriptHosts>worker</NetWasmJavaScriptHosts>
+    <TargetFramework>net10.0-netwasm</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>OneHub.Tools.HeapView.NetWasm</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only the UI-free parts of OneHub.Diagnostics.HeapView; that project also contains the Avalonia HeapView control. -->
+    <Compile Include="..\OneHub.Diagnostics.HeapView\HeapSnapshot.cs" Link="Shared\HeapSnapshot.cs" />
+    <Compile Include="..\OneHub.Diagnostics.HeapView\HProfConverter.cs" Link="Shared\HProfConverter.cs" />
+    <Compile Include="..\OneHub.Diagnostics.HeapView\MonoHeapSnapshotConverter.cs" Link="Shared\MonoHeapSnapshotConverter.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
+    <!-- MemoryGraph, GCHeapDump and the rest of the Graphs namespace live here. -->
+    <PackageReference Include="Microsoft.Diagnostics.Monitoring.EventPipe" Version="11.0.757101" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="index.html;app.mjs;app.css;treegrid.mjs" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- TraceEvent copies Windows-only native and COM interop files; the web site needs none of them. -->
+  <Target Name="RemoveTraceEventWindowsFiles" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <None Remove="@(None)" Condition="'%(Filename)' == 'KernelTraceControl' Or '%(Filename)' == 'msdia140' Or '%(Filename)' == 'Dia2Lib' Or '%(Filename)' == 'TraceReloggerLib'" />
+    </ItemGroup>
+  </Target>
+</Project>

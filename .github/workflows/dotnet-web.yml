@@ -23,6 +23,15 @@ jobs:
       run: dotnet workload install wasm-tools
     - name: Build web
       run: dotnet publish src/OneHub.Tools.HeapView.Web/OneHub.Tools.HeapView.Web.csproj -c Release
+    # NetWasm restores its compiler and tools from NuGet; no workload is needed.
+    - name: Build NetWasm web
+      run: dotnet publish src/OneHub.Tools.HeapView.NetWasm/OneHub.Tools.HeapView.NetWasm.csproj -c Release
+    - name: Assemble site
+      run: |
+        mkdir -p site
+        cp -R src/OneHub.Tools.HeapView.Web/bin/Release/net11.0-browser/publish/wwwroot/. site/
+        mkdir -p site/netwasm
+        cp -R src/OneHub.Tools.HeapView.NetWasm/bin/Release/net10.0-netwasm/publish/. site/netwasm/
     #- name: Fix permissions
     #  run: |
     #    chmod -v -R +rX "src/OneHub.Tools.HeapView.Web/bin/Release/net11.0-browser/publish/wwwroot/" | while read line; do
@@ -31,7 +40,7 @@ jobs:
     - name: Upload Pages artifact
       uses: actions/upload-pages-artifact@v5
       with:
-        path: src/OneHub.Tools.HeapView.Web/bin/Release/net11.0-browser/publish/wwwroot
+        path: site
 
   deploy:
     needs: build
